@@ -13,9 +13,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 NDK = os.path.expandvars(r'%LOCALAPPDATA%\Android\Sdk\ndk\27.2.12479018')
-LLVM = os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64')
-CLANG = os.path.join(LLVM, 'bin', 'clang.exe')
-CLANGXX = os.path.join(LLVM, 'bin', 'clang++.exe')
+# The NDK's tools: MOUSE_NDK_BIN when tools/host.sh set it (any PC), else Windows' default.
+NDK_BIN = os.environ.get('MOUSE_NDK_BIN') or os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'bin')
+LLVM = os.path.dirname(NDK_BIN)
+EXE = '.exe' if os.name == 'nt' else ''
+CLANG = os.path.join(NDK_BIN, 'clang' + EXE)
+CLANGXX = os.path.join(NDK_BIN, 'clang++' + EXE)
 SYSROOT = os.path.join(LLVM, 'sysroot')
 UNITY = os.path.join(ROOT, '.cache', 'unity-6000.3.13f1')
 IL2CPP = os.path.join(UNITY, 'editor', 'Editor', 'Data', 'il2cpp')

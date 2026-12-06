@@ -14,14 +14,11 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+source "$ROOT/tools/host.sh"
 OUT=$1
 BLOODFRAME_REPO=https://github.com/ducvd89/bloodframe.git
 BLOODFRAME_COMMIT=50d1e312f8af62f787b138ca8ff398b07d6245a1
 
-SDK=$(cygpath -m "$LOCALAPPDATA/Android/Sdk")
-NDK="$SDK/ndk/27.2.12479018"
-NDK_BIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
-CMAKE_BIN="$SDK/cmake/3.22.1/bin"
 SRC="$ROOT/.cache/src/bloodframe"
 BUILD="$ROOT/.cache/bloodframe-build"
 mkdir -p "$OUT"
@@ -42,20 +39,20 @@ cmp -s "$SRC/android/bb_lsfg.h" "$HERE/bb_lsfg.h" ||
 if [ ! -f "$BUILD/android/libbloodframe.so" ]; then
     echo "building libbloodframe.so (once; a few minutes)"
     rm -rf "$BUILD"
-    PATH="$(cygpath -u "$CMAKE_BIN"):$PATH" cmake -S "$(cygpath -m "$SRC")" -B "$(cygpath -m "$BUILD")" -G Ninja \
-        -DBLOODFRAME=ON -DCMAKE_MAKE_PROGRAM="$CMAKE_BIN/ninja.exe" \
+    PATH="$(unix "$CMAKE_BIN"):$PATH" cmake -S "$(mix "$SRC")" -B "$(mix "$BUILD")" -G Ninja \
+        -DBLOODFRAME=ON -DCMAKE_MAKE_PROGRAM="$CMAKE_BIN/ninja$EXE" \
         -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
         -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" > "$BUILD.log" 2>&1 ||
         { tail -30 "$BUILD.log" >&2; rm -rf "$BUILD"; exit 1; }
-    PATH="$(cygpath -u "$CMAKE_BIN"):$PATH" cmake --build "$(cygpath -m "$BUILD")" --target bloodframe >> "$BUILD.log" 2>&1 ||
+    PATH="$(unix "$CMAKE_BIN"):$PATH" cmake --build "$(mix "$BUILD")" --target bloodframe >> "$BUILD.log" 2>&1 ||
         { grep -E "error|FAILED" "$BUILD.log" | tail -40 >&2; exit 1; }
 fi
-"$NDK_BIN/llvm-strip.exe" --strip-debug -o "$(cygpath -m "$OUT/libbloodframe.so")" "$(cygpath -m "$BUILD/android/libbloodframe.so")"
+"$NDK_BIN/llvm-strip$EXE" --strip-debug -o "$(mix "$OUT/libbloodframe.so")" "$(mix "$BUILD/android/libbloodframe.so")"
 
 # ---- this port's side ----
-"$NDK_BIN/clang++.exe" --target=aarch64-linux-android29 -std=c++20 -shared -fPIC -O2 -fno-exceptions -fno-rtti \
+"$NDK_BIN/clang++$EXE" --target=aarch64-linux-android29 -std=c++20 -shared -fPIC -O2 -fno-exceptions -fno-rtti \
     -fvisibility=hidden -static-libstdc++ -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wl,-z,max-page-size=16384 \
-    -I"$(cygpath -m "$HERE")" -o "$(cygpath -m "$OUT/libmousefg.so")" "$(cygpath -m "$HERE/mousefg.cpp")" \
+    -I"$(mix "$HERE")" -o "$(mix "$OUT/libmousefg.so")" "$(mix "$HERE/mousefg.cpp")" \
     -llog -lnativewindow -ldl
 ls -la "$OUT/libbloodframe.so" "$OUT/libmousefg.so"
