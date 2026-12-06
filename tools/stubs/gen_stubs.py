@@ -16,7 +16,9 @@ import collections, glob, os, subprocess, sys
 import dnfile
 
 NDK = os.path.expandvars(r'%LOCALAPPDATA%\Android\Sdk\ndk\27.2.12479018')
-CLANG = os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'bin', 'clang.exe')
+# The NDK's tools: MOUSE_NDK_BIN when tools/host.sh set it (any PC), else Windows' default.
+NDK_BIN = os.environ.get('MOUSE_NDK_BIN') or os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'bin')
+CLANG = os.path.join(NDK_BIN, 'clang' + ('.exe' if os.name == 'nt' else ''))
 
 # Libraries to stub, by the name the game imports. The rest of the list
 # (kernel32, advapi32, libc, ...) belongs to the class library and is either

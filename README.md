@@ -167,6 +167,21 @@ rest):
 NO_GAME=1 bash tools/apk/build_apk.sh - work/stubs build/MouseDroid-nogame.apk
 ```
 
+This one also builds on macOS and Linux (`tools/host.sh` picks the SDK, NDK and JDK for the
+host). Unity's Android module, the Mono runtime, the launcher's libraries and the Kotlin 2.1.0
+compiler are downloaded and checked by hash. Three inputs need files this repository does not
+hold: the plugin stubs (`gen_stubs.py`, from the game), the Wwise entry-point map (from
+Audiokinetic's integration) and the shader compiler (from the `_ref/native` checkouts). Without
+them, take them from an earlier release:
+
+```bash
+NO_GAME=1 REFERENCE_APK=MouseDroid-v0.1.0.apk bash tools/apk/build_apk.sh - work/stubs build/MouseDroid-nogame.apk
+```
+
+On macOS and Linux it needs, in `.cache/android-sdk` or `$ANDROID_HOME`: build-tools 36.0.0,
+platform 36, NDK 27.2.12479018 and CMake 3.22.1; a JDK 17 (`$JAVA_HOME` or `.cache/jdk17`); and
+a Python 3.10+ venv in `.cache/venv` with `UnityPy==1.25.4`, `lz4`, `dnfile` and `pillow`.
+
 ### What the PC needs
 
 `tools/build_pc.sh` checks all of these and names any that are missing:

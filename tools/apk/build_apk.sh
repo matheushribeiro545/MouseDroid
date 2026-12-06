@@ -5,6 +5,12 @@
 #
 # usage: build_apk.sh <libil2cpp.so> <stubs dir> <out.apk>
 #
+# Runs in Git Bash on Windows, and on macOS and Linux (tools/host.sh). REFERENCE_APK=<an earlier
+# MouseDroid APK> supplies what needs files this repository does not hold, where they are missing:
+# the plugin stubs (an empty or absent <stubs dir>; gen_stubs.py needs the game), the Wwise
+# entry-point map (needs Audiokinetic's integration) and the shader compiler (needs _ref/native).
+# See reference_apk.py.
+#
 # NO_GAME=1 build_apk.sh - <stubs dir> <out.apk> makes the other kind of APK: one with no game
 # code, no engine and no sound engine in it. Left out: libil2cpp.so (the game's code),
 # libunity.so and libmain.so and Unity's Java classes (Unity's), the three Wwise libraries
@@ -20,15 +26,15 @@ ROOT=$(cd "$HERE/../.." && pwd)
 LIBIL2CPP=$1; STUBS=$2; OUT_APK=$3
 
 PKG=${PKG:-dev.mousedroid}
-SDK="$LOCALAPPDATA/Android/Sdk"; SDK=$(cygpath -u "$SDK")
+source "$ROOT/tools/host.sh"      # Windows (Git Bash), macOS or Linux: SDK, NDK_BIN, JDK, PYTHON, EXE...
 BT="$SDK/build-tools/36.0.0"
 ANDROID_JAR="$SDK/platforms/android-36/android.jar"
-NDK_BIN="$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/windows-x86_64/bin"
-JDK=$(ls -d "$HOME"/.cache/silksong/jdk17/*/bin | head -1)
 AP="$ROOT/.cache/unity-6000.3.13f1/android"
 VAR="$AP/Variations/il2cpp/Release"
 W="$ROOT/work/apk"
-win() { cygpath -w "$1"; }
+# Unity's Android module (classes.jar, and for the usual APK its player): unpacked from Unity's
+# own download when this PC has none (fetch_unity_android.py, the same as the phone's UnityFetcher).
+[ -f "$VAR/Classes/classes.jar" ] || "$PYTHON" "$HERE/fetch_unity_android.py" "$(win "$ROOT")"
 
 rm -rf "$W"; mkdir -p "$W/res/values" "$W/classes" "$W/dex" "$W/lib/arm64-v8a"
 # The app icon and the launcher's logo, made from icon/logo.png by make_icon.py.
@@ -135,6 +141,10 @@ cp "$MONO"/bcl/* "$W/assets/mono-bcl/"
 #   build-il2cpp.sh  the native compile
 OD="$W/assets/ondevice"
 mkdir -p "$OD/compat" "$OD/patcher"
+if [ ! -f "$ROOT/tools/patcher/bin/MousePatcher.dll" ]; then
+    DOTNET="$ROOT/.cache/dotnet/dotnet$EXE"; [ -x "$DOTNET" ] || DOTNET=dotnet
+    "$DOTNET" build "$(win "$ROOT/tools/patcher")" -c Release -o "$(win "$ROOT/tools/patcher/bin")" -nologo -v q >/dev/null
+fi
 cp "$ROOT"/tools/compat/*.cs "$OD/compat/"
 cp "$ROOT"/tools/patcher/bin/MousePatcher.dll "$ROOT"/tools/patcher/bin/Mono.Cecil*.dll \
    "$ROOT/tools/patcher/patches.txt" "$OD/patcher/"
@@ -144,11 +154,12 @@ cp "$ROOT/tools/ondevice/build-il2cpp.sh" "$OD/"
 # on this PC; only the table is shipped. Without the integration installed, the table an
 # earlier PC build left in work/ is used.
 WWISE_GEN=${WWISE_GENERATED:-"$ROOT/.cache/wwise-unity/Assets/Wwise/API/Runtime/Generated"}
-PYTHON=${PY:-"$ROOT/.cache/venv/Scripts/python"}
 if [ -d "$WWISE_GEN" ]; then
     "$PYTHON" "$ROOT/tools/wwise/pinvoke_map.py" "$(win "$WWISE_GEN")" "$(win "$OD/patcher/ak_pinvoke_map.txt")" >/dev/null
 elif [ -f "$ROOT/work/ak_pinvoke_map.txt" ]; then
     cp "$ROOT/work/ak_pinvoke_map.txt" "$OD/patcher/"
+elif [ -n "${REFERENCE_APK:-}" ]; then
+    "$PYTHON" "$HERE/reference_apk.py" "$(win "$REFERENCE_APK")" map "$(win "$OD/patcher/ak_pinvoke_map.txt")"
 else
     echo "NO-WWISE-MAP: no Wwise integration at $WWISE_GEN and no work/ak_pinvoke_map.txt:" \
          "this APK cannot build the game's code on the phone" >&2
@@ -156,9 +167,9 @@ fi
 # What "Build on this phone" builds the game's DATA with (build/DataBuild.kt): the PC's own
 # Python tools with UnityPy (tools/ondevice/pack_pytools.py; Python itself the phone fetches),
 # and further down the two native programs behind them, cross-built here.
-"$PYTHON" "$ROOT/tools/ondevice/pack_pytools.py" "$(win "$(dirname "$PYTHON")/../Lib/site-packages")" "$(win "$OD/pytools.zip")"
-"$BT/aapt2.exe" compile -o "$(win "$W/res.zip")" --dir "$(win "$W/res")"
-"$BT/aapt2.exe" link -o "$(win "$W/base.apk")" -I "$(win "$ANDROID_JAR")" \
+"$PYTHON" "$ROOT/tools/ondevice/pack_pytools.py" "$("$PYTHON" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" "$(win "$OD/pytools.zip")"
+"$BT/aapt2$EXE" compile -o "$(win "$W/res.zip")" --dir "$(win "$W/res")"
+"$BT/aapt2$EXE" link -o "$(win "$W/base.apk")" -I "$(win "$ANDROID_JAR")" \
     --manifest "$(win "$W/AndroidManifest.xml")" -R "$(win "$W/res.zip")" --auto-add-overlay
 # The assets are not given to aapt2 (-A): on Windows it names a file in a subfolder
 # "assets/licenses\x" with a backslash, which Android cannot find. They are added with the dex
@@ -168,8 +179,8 @@ fi
 DEPS=${LAUNCHER_DEPS:-"$ROOT/.cache/launcher-deps"}
 [ -f "$DEPS/javasteam-1.8.0.jar" ] && [ -f "$DEPS/zstd-jni-1.5.7-3.jar" ] || bash "$HERE/fetch_launcher_deps.sh"
 DEP_JARS=("$DEPS"/*.jar)
-CP="$(win "$VAR/Classes/classes.jar");$(win "$ANDROID_JAR")"
-for j in "${DEP_JARS[@]}"; do CP="$CP;$(win "$j")"; done
+CP="$(win "$VAR/Classes/classes.jar")$CPSEP$(win "$ANDROID_JAR")"
+for j in "${DEP_JARS[@]}"; do CP="$CP$CPSEP$(win "$j")"; done
 # What the game activity extends (tools/apk/base): Unity's own activity, compiled in from the
 # Unity module's source, or for NO_GAME an activity of ours that does the same, because that
 # APK may hold no class of Unity's. Either way classes.jar is on the class path here; only
@@ -183,16 +194,17 @@ fi
 # android.os.Vibrator's constructor, for ControllerRumble). Ahead of android.jar for javac only;
 # they are built outside $W/classes, so d8 never packages them and the device's own classes run.
 rm -rf "$W/compile-stubs"; mkdir -p "$W/compile-stubs"
-"$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$(win "$ANDROID_JAR")" -d "$(win "$W/compile-stubs")" \
+"$JDK/javac$EXE" --release 17 -nowarn -encoding UTF-8 -cp "$(win "$ANDROID_JAR")" -d "$(win "$W/compile-stubs")" \
     $(find "$HERE/compile-stubs" -name '*.java' | while read -r f; do win "$f"; done)
-"$JDK/javac.exe" --release 17 -nowarn -encoding UTF-8 -cp "$(win "$W/compile-stubs");$CP" -d "$(win "$W/classes")" \
+"$JDK/javac$EXE" --release 17 -nowarn -encoding UTF-8 -cp "$(win "$W/compile-stubs")$CPSEP$CP" -d "$(win "$W/classes")" \
     $(for f in "${BASE_SRC[@]}"; do win "$f"; done) \
     $(for f in "$HERE"/src/dev/mousedroid/shell/*.java "$HERE"/src/dev/mousedroid/launcher/*.java; do win "$f"; done)
 # Kotlin: the on-phone build (src-kt, package dev.mousedroid.build), ported from SilksongAndroid's
 # Kotlin launcher. There is no Gradle here, so the compiler is run by hand, after javac: the
 # Kotlin side calls the Java side (LauncherLog), and Java reaches Kotlin only by class name.
 # The compiler is the one Gradle already downloaded for SilksongAndroid (Kotlin 2.1.0, in the
-# Gradle cache); the standard library it compiles against is the newer one the APK ships.
+# Gradle cache), else JetBrains' standalone 2.1.0 in .cache/kotlinc; the standard library it
+# compiles against is the newer one the APK ships.
 KT_SRC=("$HERE"/src-kt/dev/mousedroid/build/*.kt)
 GC="$HOME/.gradle/caches/modules-2/files-2.1"
 KOTLINC_CP=""
@@ -202,29 +214,47 @@ for a in org.jetbrains.kotlin/kotlin-compiler-embeddable/2.1.0 org.jetbrains.kot
          org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.8.0 org.jetbrains/annotations/13.0; do
     n=${a#*/}; n="${n%/*}-${n#*/}.jar"
     j=$(ls "$GC/$a"/*/"$n" 2>/dev/null | head -1 || true)
-    [ -n "$j" ] || { echo "Kotlin compiler: $n is not in the Gradle cache ($GC/$a)." >&2
-                     echo "Build SilksongAndroid's launcher once with Gradle (it downloads Kotlin 2.1.0), then run this again." >&2; exit 1; }
-    KOTLINC_CP="$KOTLINC_CP;$(win "$j")"
+    [ -n "$j" ] || { KOTLINC_CP=""; break; }
+    KOTLINC_CP="$KOTLINC_CP$CPSEP$(win "$j")"
 done
-"$JDK/java.exe" -cp "${KOTLINC_CP#;}" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -nowarn \
-    -jvm-target 17 -cp "$CP;$(win "$W/classes")" -d "$(win "$W/classes")" \
+if [ -z "$KOTLINC_CP" ]; then
+    # Not in a Gradle cache (no SilksongAndroid build on this PC): JetBrains' own Kotlin 2.1.0
+    # compiler, the same version, from its GitHub release, checked against its published sha256.
+    KH="$ROOT/.cache/kotlinc/kotlinc"
+    if [ ! -f "$KH/lib/kotlin-compiler.jar" ]; then
+        KZ="$ROOT/.cache/dl/kotlin-compiler-2.1.0.zip"
+        mkdir -p "$(dirname "$KZ")"
+        [ -f "$KZ" ] || { echo "downloading the Kotlin 2.1.0 compiler"
+            curl -fsSL -o "$KZ.part" https://github.com/JetBrains/kotlin/releases/download/v2.1.0/kotlin-compiler-2.1.0.zip && mv "$KZ.part" "$KZ"; }
+        [ "$(sha256 "$KZ" | cut -d' ' -f1)" = b6698d5728ad8f9edcdd01617d638073191d8a03139cc538a391b4e3759ad297 ] ||
+            { rm -f "$KZ"; echo "kotlin-compiler-2.1.0.zip: wrong sha256" >&2; exit 1; }
+        rm -rf "$ROOT/.cache/kotlinc"; mkdir -p "$ROOT/.cache/kotlinc"
+        unzip -q "$KZ" -d "$ROOT/.cache/kotlinc"
+    fi
+    for n in kotlin-compiler kotlin-stdlib kotlin-script-runtime kotlin-reflect kotlin-daemon trove4j \
+             kotlinx-coroutines-core-jvm annotations-13.0; do
+        KOTLINC_CP="$KOTLINC_CP$CPSEP$(win "$KH/lib/$n.jar")"
+    done
+fi
+"$JDK/java$EXE" -cp "${KOTLINC_CP#"$CPSEP"}" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -nowarn \
+    -jvm-target 17 -cp "$CP$CPSEP$(win "$W/classes")" -d "$(win "$W/classes")" \
     $(for f in "${KT_SRC[@]}"; do win "$f"; done)
-"$JDK/jar.exe" --create --file "$(win "$W/activity.jar")" -C "$(win "$W/classes")" .
+"$JDK/jar$EXE" --create --file "$(win "$W/activity.jar")" -C "$(win "$W/classes")" .
 # The libraries never change between builds: dexed once, cached by their names and sizes, and
 # merged with the app's own classes (d8 takes dex as input).
-KEY=$(for j in "${DEP_JARS[@]}"; do stat -c '%n %s' "$j"; done | sha256sum | cut -c1-16)
+KEY=$(for j in "${DEP_JARS[@]}"; do echo "$j $(size_mtime "$j" | cut -d' ' -f1)"; done | sha256 | cut -c1-16)
 DEXCACHE="$ROOT/.cache/launcher-dex/$KEY"
 if [ ! -f "$DEXCACHE/.done" ]; then
     echo "dexing launcher libraries (cached as $KEY)"
     rm -rf "$ROOT/.cache/launcher-dex"; mkdir -p "$DEXCACHE"
-    "$BT/d8.bat" --release --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$DEXCACHE")" \
+    "$BT/d8$BAT" --release --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$DEXCACHE")" \
         $(for j in "${DEP_JARS[@]}"; do win "$j"; done)
     touch "$DEXCACHE/.done"
 fi
 if [ "$NO_GAME" = 1 ]; then
     # --lib: Unity's classes are looked at (our activity names them) and not put in the dex.
     # That is the whole difference between compiling against them and shipping them.
-    "$BT/d8.bat" --min-api 29 --lib "$(win "$ANDROID_JAR")" --lib "$(win "$VAR/Classes/classes.jar")" \
+    "$BT/d8$BAT" --min-api 29 --lib "$(win "$ANDROID_JAR")" --lib "$(win "$VAR/Classes/classes.jar")" \
         --output "$(win "$W/dex")" "$(win "$W/activity.jar")" \
         $(for j in "$MONO"/libs/*.jar; do win "$j"; done) \
         $(for d in "$DEXCACHE"/classes*.dex; do win "$d"; done)
@@ -233,13 +263,13 @@ if [ "$NO_GAME" = 1 ]; then
     # takes most of a minute and it never changes: cached by the jar's size and date.
     D8JAR="$BT/lib/d8.jar"
     [ -f "$D8JAR" ] || { echo "no d8.jar under $BT/lib: the phone could not dex Unity's classes" >&2; exit 1; }
-    D8KEY=$(stat -c '%s %Y' "$D8JAR" | sha256sum | cut -c1-16)
+    D8KEY=$(size_mtime "$D8JAR" | sha256 | cut -c1-16)
     D8CACHE="$ROOT/.cache/d8dex/$D8KEY"
     if [ ! -f "$D8CACHE/d8.zip" ]; then
         echo "dexing d8 for the phone (cached as $D8KEY)"
         rm -rf "$ROOT/.cache/d8dex"; mkdir -p "$D8CACHE/raw"
-        "$BT/d8.bat" --release --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$D8CACHE/raw")" "$(win "$D8JAR")"
-        ( cd "$D8CACHE/raw" && "$JDK/jar.exe" --create --no-manifest --file ../d8.zip classes*.dex )
+        "$BT/d8$BAT" --release --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$D8CACHE/raw")" "$(win "$D8JAR")"
+        ( cd "$D8CACHE/raw" && "$JDK/jar$EXE" --create --no-manifest --file ../d8.zip classes*.dex )
         rm -rf "$D8CACHE/raw"
     fi
     cp "$D8CACHE/d8.zip" "$W/assets/d8.zip"
@@ -248,13 +278,18 @@ if [ "$NO_GAME" = 1 ]; then
         "Copyright (c) The Android Open Source Project. Licensed under the Apache License, Version 2.0:" \
         "https://www.apache.org/licenses/LICENSE-2.0" > "$W/assets/licenses/d8-NOTICE.txt"
 else
-"$BT/d8.bat" --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$W/dex")" \
+"$BT/d8$BAT" --min-api 29 --lib "$(win "$ANDROID_JAR")" --output "$(win "$W/dex")" \
     "$(win "$W/activity.jar")" "$(win "$VAR/Classes/classes.jar")" \
     $(for j in "$MONO"/libs/*.jar; do win "$j"; done) \
     $(for d in "$DEXCACHE"/classes*.dex; do win "$d"; done)
 
 cp "$VAR/Libs/arm64-v8a/libmain.so" "$VAR/Libs/arm64-v8a/libunity.so" "$W/lib/arm64-v8a/"
-"$NDK_BIN/llvm-strip.exe" --strip-unneeded -o "$(win "$W/lib/arm64-v8a/libil2cpp.so")" "$(win "$LIBIL2CPP")"
+"$NDK_BIN/llvm-strip$EXE" --strip-unneeded -o "$(win "$W/lib/arm64-v8a/libil2cpp.so")" "$(win "$LIBIL2CPP")"
+fi
+if ! ls "$STUBS"/*.so >/dev/null 2>&1; then
+    [ -n "${REFERENCE_APK:-}" ] || { echo "no plugin stubs in $STUBS: run tools/stubs/gen_stubs.py, or set REFERENCE_APK" >&2; exit 1; }
+    STUBS="$W/reference-stubs"
+    "$PYTHON" "$HERE/reference_apk.py" "$(win "$REFERENCE_APK")" stubs "$(win "$STUBS")"
 fi
 cp "$STUBS"/*.so "$W/lib/arm64-v8a/"
 cp "$DEPS"/jni/arm64-v8a/*.so "$W/lib/arm64-v8a/"   # zstd-jni, for the launcher's Steam downloads
@@ -286,18 +321,25 @@ if [ -f "$SOUND_MAP" ]; then
 else
     echo "NO-SOUND-ENGINE: no entry-point map, the built-in sound engine is not built" >&2
 fi
-"$NDK_BIN/clang.exe" --target=aarch64-linux-android29 -shared -fPIC -O2 -fno-omit-frame-pointer     -Wl,-z,max-page-size=16384 -o "$(win "$W/lib/arm64-v8a/libmousediag.so")" "$(win "$HERE/diag/mousediag.c")" -llog
+"$NDK_BIN/clang$EXE" --target=aarch64-linux-android29 -shared -fPIC -O2 -fno-omit-frame-pointer     -Wl,-z,max-page-size=16384 -o "$(win "$W/lib/arm64-v8a/libmousediag.so")" "$(win "$HERE/diag/mousediag.c")" -llog
 
 # .NET for the on-phone build: the Mono runtime's libraries, and the JNI library that hosts it
 # in a builder process (tools/apk/mono/monojni.c).
 cp "$MONO"/jniLibs/arm64-v8a/*.so "$W/lib/arm64-v8a/"
-"$NDK_BIN/clang.exe" --target=aarch64-linux-android29 -shared -fPIC -O2 -Wl,-z,max-page-size=16384 \
+"$NDK_BIN/clang$EXE" --target=aarch64-linux-android29 -shared -fPIC -O2 -Wl,-z,max-page-size=16384 \
     -o "$(win "$W/lib/arm64-v8a/libmonojni.so")" "$(win "$HERE/mono/monojni.c")" -llog -ldl
 
 # The data tools' native half: libunityvk.so (HLSLcc + glslang, the shader compiler; a program,
 # named like a library so that Android unpacks it) and libmouselz4.so (liblz4 for Python).
 NATIVE_OUT="$ROOT/.cache/unityvk-android-out"
-bash "$ROOT/tools/shader-port/native/build_android.sh" "$NATIVE_OUT" >/dev/null
+if [ -d "$ROOT/_ref/native/HLSLcc" ] && [ -d "$ROOT/_ref/native/glslang" ]; then
+    bash "$ROOT/tools/shader-port/native/build_android.sh" "$NATIVE_OUT" >/dev/null
+elif [ -n "${REFERENCE_APK:-}" ]; then
+    rm -rf "$NATIVE_OUT"
+    "$PYTHON" "$HERE/reference_apk.py" "$(win "$REFERENCE_APK")" unityvk "$(win "$NATIVE_OUT")"
+else
+    echo "no HLSLcc / glslang checkouts in _ref/native: set REFERENCE_APK to take the shader compiler from an earlier APK" >&2; exit 1
+fi
 cp "$NATIVE_OUT"/libunityvk.so "$NATIVE_OUT"/libmouselz4.so "$W/lib/arm64-v8a/"
 cp "$NATIVE_OUT"/licenses/* "$W/assets/licenses/"
 
@@ -306,12 +348,12 @@ cp "$NATIVE_OUT"/licenses/* "$W/assets/licenses/"
 bash "$ROOT/tools/framegen/build_framegen.sh" "$W/lib/arm64-v8a" | tail -2
 
 cp "$W/base.apk" "$W/unsigned.apk"
-( cd "$W" && "$JDK/jar.exe" --update --no-compress --file unsigned.apk -C dex . lib assets )
-"$BT/zipalign.exe" -f -p 16 "$(win "$W/unsigned.apk")" "$(win "$W/aligned.apk")"
+( cd "$W" && "$JDK/jar$EXE" --update --no-compress --file unsigned.apk -C dex . lib assets )
+"$BT/zipalign$EXE" -f -p 16 "$(win "$W/unsigned.apk")" "$(win "$W/aligned.apk")"
 
 KS="$ROOT/.cache/debug.keystore"
-[ -f "$KS" ] || "$JDK/keytool.exe" -genkeypair -keystore "$(win "$KS")" -storepass android -keypass android \
+[ -f "$KS" ] || "$JDK/keytool$EXE" -genkeypair -keystore "$(win "$KS")" -storepass android -keypass android \
     -alias mousedroid -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MouseDroid dev" >/dev/null
-"$BT/apksigner.bat" sign --ks "$(win "$KS")" --ks-pass pass:android --key-pass pass:android \
+"$BT/apksigner$BAT" sign --ks "$(win "$KS")" --ks-pass pass:android --key-pass pass:android \
     --out "$(win "$OUT_APK")" "$(win "$W/aligned.apk")"
 ls -la "$OUT_APK"

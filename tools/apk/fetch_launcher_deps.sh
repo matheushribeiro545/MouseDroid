@@ -5,7 +5,7 @@
 # They are the same set SilksongAndroid's launcher resolves with Gradle
 # (src/SilksongLauncher.Launcher: `:app:collectRuntimeDeps` -> app/build/outputs/runtime-deps),
 # minus what only its depot download / .NET pieces use. Copied from there when that build exists
-# (SILKSONG_DEPS), otherwise downloaded from Maven Central by exact version.
+# (SILKSONG_DEPS), otherwise downloaded from Maven Central (and Google's Maven) by exact version.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT="$ROOT/.cache/launcher-deps"
@@ -67,8 +67,22 @@ for d in $DEPS; do
 done
 for jar in $EXTRA_FROM_SILKSONG; do
     [ -s "$OUT/$jar" ] && continue
-    if [ -s "$SRC/$jar" ]; then cp "$SRC/$jar" "$OUT/"
-    else echo "missing $jar: build SilksongAndroid's launcher once (make dev) or copy it into $OUT" >&2; exit 1; fi
+    if [ -s "$SRC/$jar" ]; then cp "$SRC/$jar" "$OUT/"; continue; fi
+    # Without SilksongAndroid's build: the same artifacts, by exact version. okhttp-release.jar is
+    # what Gradle names the classes.jar of OkHttp's Android variant (okhttp-android, an AAR).
+    echo "downloading $jar"
+    T=$(mktemp -d)
+    case "$jar" in
+        okhttp-release.jar)
+            curl -fsSL -o "$T/okhttp.aar" "https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp-android/5.3.2/okhttp-android-5.3.2.aar"
+            unzip -q -o "$T/okhttp.aar" classes.jar -d "$T" && mv "$T/classes.jar" "$T/$jar" ;;
+        okhttp-coroutines-5.3.2.jar)
+            curl -fsSL -o "$T/$jar" "https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp-coroutines/5.3.2/$jar" ;;
+        annotation-jvm-1.9.1.jar)
+            curl -fsSL -o "$T/$jar" "https://dl.google.com/android/maven2/androidx/annotation/annotation-jvm/1.9.1/$jar" ;;
+    esac
+    [ -s "$T/$jar" ] || { rm -rf "$T"; echo "missing $jar: could not download it, nor copy it from $SRC" >&2; exit 1; }
+    mv "$T/$jar" "$OUT/$jar"; rm -rf "$T"
 done
 # zstd-jni: Steam compresses newer depot chunks with Zstandard (JavaSteam's VZstdUtil). Its
 # Android build is an AAR: classes.jar and the JNI library, which build_apk.sh puts in lib/.

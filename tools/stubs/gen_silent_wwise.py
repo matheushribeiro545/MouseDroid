@@ -23,7 +23,9 @@ usage: gen_silent_wwise.py <ak_pinvoke_map.txt> <out .so>
 import os, subprocess, sys
 
 NDK = os.path.expandvars(r'%LOCALAPPDATA%\Android\Sdk\ndk\27.2.12479018')
-CLANG = os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'bin', 'clang.exe')
+# The NDK's tools: MOUSE_NDK_BIN when tools/host.sh set it (any PC), else Windows' default.
+NDK_BIN = os.environ.get('MOUSE_NDK_BIN') or os.path.join(NDK, 'toolchains', 'llvm', 'prebuilt', 'windows-x86_64', 'bin')
+CLANG = os.path.join(NDK_BIN, 'clang' + ('.exe' if os.name == 'nt' else ''))
 # Beside the map: the port's own call, and three string helpers the game's Wwise assembly imports
 # outside the generated list the map is made from.
 EXTRA = ['CSharp_SetAndroidActivity', 'SWIG_csharp_string_size', 'SWIG_csharp_string_str', 'SWIG_csharp_string_to_c']

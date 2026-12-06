@@ -15,23 +15,20 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
+source "$ROOT/tools/host.sh"
 OUT=$1
 LZ4_REPO=https://github.com/lz4/lz4.git
 LZ4_TAG=v1.9.4
 LZ4_COMMIT=5ff839680134437dbf4678f3d0c7b371d84f4964
 
-SDK=$(cygpath -m "$LOCALAPPDATA/Android/Sdk")
-NDK="$SDK/ndk/27.2.12479018"
-NDK_BIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
-CMAKE_BIN="$SDK/cmake/3.22.1/bin"
-REF=$(cygpath -m "$ROOT/_ref/native")
-B=$(cygpath -m "$ROOT/.cache/unityvk-android")
+REF=$(mix "$ROOT/_ref/native")
+B=$(mix "$ROOT/.cache/unityvk-android")
 mkdir -p "$OUT" "$B"
 
-cm() { PATH="$(cygpath -u "$CMAKE_BIN"):$PATH" cmake "$@"; }
+cm() { PATH="$(unix "$CMAKE_BIN"):$PATH" cmake "$@"; }
 configure() {   # <source> <build dir> [extra cmake args]
     local src=$1 bld=$2; shift 2
-    cm -S "$src" -B "$bld" -G Ninja -DCMAKE_MAKE_PROGRAM="$CMAKE_BIN/ninja.exe" \
+    cm -S "$src" -B "$bld" -G Ninja -DCMAKE_MAKE_PROGRAM="$CMAKE_BIN/ninja$EXE" \
         -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
         -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$B/out" "$@"
@@ -53,11 +50,11 @@ LIBS=""
 for l in hlslcc glslang SPIRV MachineIndependent GenericCodeGen OSDependent glslang-default-resource-limits; do
     [ -f "$B/out/lib/lib$l.a" ] && LIBS="$LIBS -l$l"
 done
-"$NDK_BIN/clang++.exe" --target=aarch64-linux-android24 -std=c++17 -O2 -DNDEBUG -fPIE -pie -static-libstdc++ \
+"$NDK_BIN/clang++$EXE" --target=aarch64-linux-android24 -std=c++17 -O2 -DNDEBUG -fPIE -pie -static-libstdc++ \
     -Wl,-z,max-page-size=16384 -Wl,--gc-sections -ffunction-sections -fdata-sections \
     -I"$B/out/include" -I"$B/out/include/hlslcc" -I"$REF/HLSLcc/include" \
-    -o "$B/unityvk" "$(cygpath -m "$HERE/unityvk.cpp")" -L"$B/out/lib" -Wl,--start-group $LIBS -Wl,--end-group
-"$NDK_BIN/llvm-strip.exe" -o "$(cygpath -m "$OUT/libunityvk.so")" "$B/unityvk"
+    -o "$B/unityvk" "$(mix "$HERE/unityvk.cpp")" -L"$B/out/lib" -Wl,--start-group $LIBS -Wl,--end-group
+"$NDK_BIN/llvm-strip$EXE" -o "$(mix "$OUT/libunityvk.so")" "$B/unityvk"
 
 LZ4="$ROOT/.cache/src/lz4"
 if [ ! -d "$LZ4/.git" ]; then
@@ -65,11 +62,11 @@ if [ ! -d "$LZ4/.git" ]; then
     git clone -q --depth 1 --branch "$LZ4_TAG" "$LZ4_REPO" "$LZ4" || { echo "cannot clone $LZ4_REPO" >&2; exit 1; }
 fi
 [ "$(git -C "$LZ4" rev-parse HEAD)" = "$LZ4_COMMIT" ] || { echo "$LZ4 is not lz4 $LZ4_TAG ($LZ4_COMMIT)" >&2; exit 1; }
-L=$(cygpath -m "$LZ4")
-"$NDK_BIN/clang.exe" --target=aarch64-linux-android24 -shared -fPIC -O3 -DNDEBUG -fvisibility=default \
+L=$(mix "$LZ4")
+"$NDK_BIN/clang$EXE" --target=aarch64-linux-android24 -shared -fPIC -O3 -DNDEBUG -fvisibility=default \
     -Wl,-z,max-page-size=16384 -Wl,-soname,libmouselz4.so \
     -o "$B/libmouselz4.so" "$L/lib/lz4.c" "$L/lib/lz4hc.c"
-"$NDK_BIN/llvm-strip.exe" --strip-unneeded -o "$(cygpath -m "$OUT/libmouselz4.so")" "$B/libmouselz4.so"
+"$NDK_BIN/llvm-strip$EXE" --strip-unneeded -o "$(mix "$OUT/libmouselz4.so")" "$B/libmouselz4.so"
 
 # the licences that have to travel with the binaries
 mkdir -p "$OUT/licenses"
